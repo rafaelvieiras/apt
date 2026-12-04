@@ -1,0 +1,24 @@
+name = "playheadtv-client"
+license = "MIT"
+homepage = "https://github.com/rafaelvieiras/playheadtv"
+note = "Needs Debian 13+ or Ubuntu 24.04+. Installs the player only; apt owns the upgrades."
+
+[source]
+type = "github-release"
+# This repository publishes two lines of releases: backend tags (v*) and client
+# tags (client-v*). /releases/latest returns whichever was published last, which
+# is usually the backend, so the recipe follows the client line by tag pattern
+# and reads the version from the part after "client-v".
+repo = "rafaelvieiras/playheadtv"
+tag = "client-v*"
+version_prefix = "client-v"
+
+# The release already builds the .deb with its own icons, desktop entry and
+# AppStream metadata, so it is republished untouched: one artefact, no second
+# build to keep in step.
+[build]
+kind = "deb"
+revision = 1
+
+[assets]
+amd64 = "playheadtv-client_*_amd64.deb"

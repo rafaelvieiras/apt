@@ -41,7 +41,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     state = repo.load_state(store.get("index.json"))
     pending = 0
     for r in recipe.load_recipes(Path(args.recipes), set(args.package) or None):
-        release = upstream.latest_release(r.repo)
+        release = upstream.latest_release(r.repo, r.tag)
         plan, reason = publisher.plan_package(r, state, release)
         print(f"{'+' if plan else '='} {r.name}: {reason}")
         pending += bool(plan)

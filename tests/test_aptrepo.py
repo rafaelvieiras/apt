@@ -86,6 +86,46 @@ class Recipes(unittest.TestCase):
             recipe.parse_recipe({**base, "build": {"kind": "tarball"}})
 
 
+class TagPrefix(unittest.TestCase):
+    """A repository that publishes more than one line of releases."""
+
+    def test_prefix_is_not_part_of_the_version(self):
+        self.assertEqual(debbuild.upstream_version("client-v0.9.3", "client-v"), "0.9.3")
+        self.assertEqual(debbuild.upstream_version("v0.7.5"), "0.7.5")
+        # Without the prefix there is no version to read, and saying so beats
+        # publishing a package called "client.v0.9.3".
+        with self.assertRaises(debbuild.BuildError):
+            debbuild.upstream_version("client-v0.9.3")
+
+    def test_recipe_keeps_tag_and_prefix(self):
+        r = recipe.parse_recipe({
+            "name": "x", "license": "MIT",
+            "source": {"repo": "a/b", "tag": "client-v*", "version_prefix": "client-v"},
+            "build": {"kind": "deb"}, "assets": {"amd64": "x.deb"},
+        })
+        self.assertEqual((r.tag, r.version_prefix), ("client-v*", "client-v"))
+        plain = recipe.parse_recipe({
+            "name": "x", "license": "MIT", "source": {"repo": "a/b"},
+            "build": {"kind": "deb"}, "assets": {"amd64": "x.deb"},
+        })
+        self.assertEqual((plain.tag, plain.version_prefix), ("", ""))
+
+    def test_pick_release_follows_the_newest_matching_stable_tag(self):
+        releases = [
+            {"tag_name": "v0.7.5", "published_at": "2026-12-04T00:35:00Z"},      # backend, newest
+            {"tag_name": "client-v0.9.2", "published_at": "2026-12-01T10:00:00Z"},
+            {"tag_name": "client-v0.9.3", "published_at": "2026-12-03T22:00:00Z"},
+            {"tag_name": "client-v0.9.4-rc1", "published_at": "2026-12-03T23:00:00Z", "prerelease": True},
+            {"tag_name": "client-v0.9.5", "published_at": "2026-12-04T01:00:00Z", "draft": True},
+        ]
+        got = upstream.pick_release(releases, "client-v*")
+        self.assertEqual(got["tag_name"], "client-v0.9.3")
+
+    def test_pick_release_says_so_when_nothing_matches(self):
+        with self.assertRaises(upstream.UpstreamError):
+            upstream.pick_release([{"tag_name": "v1.0.0", "published_at": "2026-01-01T00:00:00Z"}], "client-v*")
+
+
 class Index(unittest.TestCase):
     def state(self):
         s = repo.empty_state()
@@ -768,7 +808,7 @@ class PublishFlow(unittest.TestCase):
         return "x"
 
     def run_publish(self, **kw):
-        def fake_latest(_repo):
+        def fake_latest(_repo, _tag=""):
             asset = upstream.Asset("t.tgz", "https://example.invalid/t.tgz", 1, None)
             return upstream.Release(self.tag, "2026-01-01T00:00:00Z", {"t.tgz": asset})
 

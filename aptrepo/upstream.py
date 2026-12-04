@@ -60,10 +60,7 @@ def _open(url: str, accept: str | None = None):
     raise UpstreamError(f"GET {url}: {last}")
 
 
-def latest_release(repo: str) -> Release:
-    """Newest stable release (GitHub excludes drafts and prereleases)."""
-    with _open(f"{API}/repos/{repo}/releases/latest", "application/vnd.github+json") as resp:
-        data = json.load(resp)
+def _release_from(data: dict) -> Release:
     assets: dict[str, Asset] = {}
     for item in data.get("assets", []):
         digest = item.get("digest") or ""
@@ -74,6 +71,37 @@ def latest_release(repo: str) -> Release:
             sha256=digest.split(":", 1)[1] if digest.startswith("sha256:") else None,
         )
     return Release(tag=data["tag_name"], published=data.get("published_at", ""), assets=assets)
+
+
+def pick_release(releases: list[dict], pattern: str) -> dict:
+    """The newest stable release whose tag matches ``pattern`` (an fnmatch glob).
+
+    A project that publishes more than one kind of release (a server tag and a
+    client tag, say) cannot use ``/releases/latest``: that returns whichever was
+    published last, which is not necessarily the line a recipe packages.
+    """
+    stable = [r for r in releases if not r.get("draft") and not r.get("prerelease")]
+    hits = [r for r in stable if fnmatch.fnmatchcase(r.get("tag_name", ""), pattern)]
+    if not hits:
+        raise UpstreamError(f"no release tag matches {pattern!r} (saw {[r.get('tag_name') for r in stable][:10]})")
+    hits.sort(key=lambda r: r.get("published_at") or "", reverse=True)
+    return hits[0]
+
+
+def latest_release(repo: str, tag: str = "") -> Release:
+    """Newest stable release, or the newest whose tag matches ``tag``.
+
+    With no pattern this is GitHub's own ``/releases/latest`` (drafts and
+    prereleases excluded). With a pattern it lists the releases and picks the
+    newest match, so a recipe can follow one line of tags in a repository that
+    publishes several.
+    """
+    if tag:
+        with _open(f"{API}/repos/{repo}/releases?per_page=100", "application/vnd.github+json") as resp:
+            return _release_from(pick_release(json.load(resp), tag))
+    with _open(f"{API}/repos/{repo}/releases/latest", "application/vnd.github+json") as resp:
+        data = json.load(resp)
+    return _release_from(data)
 
 
 def find_asset(release: Release, pattern: str) -> Asset:

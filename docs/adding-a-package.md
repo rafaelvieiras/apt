@@ -23,6 +23,23 @@ amd64 = "yazi-x86_64-unknown-linux-musl.deb"
 arm64 = "yazi-aarch64-unknown-linux-musl.deb"
 ```
 
+### Following one line of releases
+
+A repository that publishes more than one kind of release (a server tagged `v*`
+and a client tagged `client-v*`, say) cannot use `/releases/latest`: that returns
+whichever was published last. Name the tags to follow, and the part of the tag
+that is not the version:
+
+```toml
+[source]
+type = "github-release"
+repo = "owner/project"
+tag = "client-v*"           # newest stable release whose tag matches
+version_prefix = "client-v" # stripped before the version is read: 0.9.3
+```
+
+Without `tag`, the recipe follows GitHub's "latest release" as before.
+
 `homepage`, `license` and `note` are not part of the `.deb`. If you change only one of them, the next
 publish run notices, rewrites `index.json` and rebuilds the site. It builds no package and re-signs nothing
 that changed, and you do not need `force_index`.
