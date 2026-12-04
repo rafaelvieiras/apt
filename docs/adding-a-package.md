@@ -23,6 +23,19 @@ amd64 = "yazi-x86_64-unknown-linux-musl.deb"
 arm64 = "yazi-aarch64-unknown-linux-musl.deb"
 ```
 
+### When upstream renames its assets
+
+A new upstream release whose assets match none of the patterns is a warning, not a
+failed run: the package is skipped, APT keeps serving the last published version, and
+the run page shows a warning annotation naming the release and the assets it actually
+ships. Users are not broken — they are not updated either, so fix the pattern.
+
+A pattern that matches **more than one** asset is still an error: that is an ambiguous
+recipe, and picking one of them silently would publish the wrong file.
+
+`python -m aptrepo plan` and `--dry-run` report the same thing before anything is
+downloaded.
+
 ### Following one line of releases
 
 A repository that publishes more than one kind of release (a server tagged `v*`

@@ -42,10 +42,45 @@ def cmd_plan(args: argparse.Namespace) -> int:
     pending = 0
     for r in recipe.load_recipes(Path(args.recipes), set(args.package) or None):
         release = upstream.latest_release(r.repo, r.tag)
-        plan, reason = publisher.plan_package(r, state, release)
+        try:
+            plan, reason = publisher.plan_package(r, state, release)
+        except upstream.NoMatchingAsset as exc:
+            print(f"~ {r.name}: {exc}")
+            continue
         print(f"{'+' if plan else '='} {r.name}: {reason}")
         pending += bool(plan)
     return 0 if not args.exit_code else (2 if pending else 0)
+
+
+def _report_warnings(warned: list[str]) -> None:
+    """Surface a drifted recipe without failing the run.
+
+    A recipe that fell behind the upstream naming is not a broken publish — the
+    last version keeps being served — but it must not disappear into a green run
+    either. Each one becomes a warning annotation (it marks the run in the list)
+    and a row in the step summary, which is what the run page shows first.
+    """
+    if not warned:
+        return
+    in_actions = os.environ.get("GITHUB_ACTIONS") == "true"
+    for line in warned:
+        print(f"::warning title=Recipe fell behind upstream::{line}" if in_actions else f"warning: {line}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary:
+        return
+    lines = [
+        "",
+        "### Recipes that no longer match their upstream release",
+        "",
+        "Nothing was published for these. APT keeps serving the last version, so the "
+        "users are not broken — they are not updated either. Fix the `[assets]` pattern "
+        "in `packages/<name>.toml`.",
+        "",
+    ]
+    lines += [f"- {line}" for line in warned]
+    lines.append("")
+    with open(summary, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines))
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
@@ -62,10 +97,12 @@ def cmd_publish(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
     )
     print(
-        f"published={len(result.published)} skipped={len(result.skipped)} errors={len(result.errors)}"
-        f" refreshed={len(result.refreshed)}"
+        f"published={len(result.published)} skipped={len(result.skipped)} warned={len(result.warned)}"
+        f" errors={len(result.errors)} refreshed={len(result.refreshed)}"
     )
+    _report_warnings(result.warned)
     # A failing package must not block the others, but the run still has to go red.
+    # A drifted recipe is not in ``errors``: it warns and the run stays green.
     return 1 if result.errors else 0
 
 

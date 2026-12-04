@@ -762,6 +762,32 @@ class SetMetadata(unittest.TestCase):
         self.assertFalse(repo.set_metadata(state, "t", homepage="h2", license="GPL", note=""))
 
 
+class AssetDrift(unittest.TestCase):
+    """A new upstream release whose assets no longer match the recipe."""
+
+    @staticmethod
+    def release(*names, tag="1.4.0-0-ppa2"):
+        assets = {n: upstream.Asset(n, "https://example.invalid/" + n, 1, None) for n in names}
+        return upstream.Release(tag, "2026-12-04T00:00:00Z", assets)
+
+    def test_nothing_matching_is_its_own_error(self):
+        got = self.release("ghostty_1.4.0-0.ppa2_amd64_trixie.deb", "ghostty_1.4.0-0.ppa2_arm64_trixie.deb")
+        with self.assertRaises(upstream.NoMatchingAsset) as ctx:
+            upstream.find_asset(got, "ghostty_*_amd64_24.04.deb")
+        # It is still an UpstreamError, so nothing that used to catch one starts leaking.
+        self.assertIsInstance(ctx.exception, upstream.UpstreamError)
+        message = str(ctx.exception)
+        self.assertIn("ghostty_*_amd64_24.04.deb", message)
+        # The message has to name what the release does ship: that is the diagnosis.
+        self.assertIn("ghostty_1.4.0-0.ppa2_amd64_trixie.deb", message)
+
+    def test_two_matches_stay_a_plain_error(self):
+        got = self.release("tool_amd64_a.deb", "tool_amd64_b.deb")
+        with self.assertRaises(upstream.UpstreamError) as ctx:
+            upstream.find_asset(got, "tool_amd64_*.deb")
+        self.assertNotIsInstance(ctx.exception, upstream.NoMatchingAsset)
+
+
 class RecipeNote(unittest.TestCase):
     def test_note_is_parsed_stored_and_optional(self):
         base = {"name": "tool", "license": "MIT", "source": {"repo": "a/b"}, "build": {"kind": "deb"},
@@ -840,6 +866,31 @@ class PublishFlow(unittest.TestCase):
         second = self.run_publish()
         self.assertEqual((second.published, second.skipped), ([], ["tool"]))
         self.assertEqual(self.store.get("dists/stable/InRelease"), before, "no-op must not re-sign")
+
+    def test_a_drifted_recipe_warns_and_keeps_the_published_version(self):
+        """A renamed upstream asset is a warning, not a red run and not a broken index."""
+        first = self.run_publish()
+        self.assertEqual(first.published, ["tool"])
+        before = self.store.get("dists/stable/InRelease")
+        published = self.store.get("index.json")
+
+        renamed = upstream.Release(
+            "v2.0.0", "2026-12-04T00:00:00Z",
+            {"t-linux-x86_64.tgz": upstream.Asset("t-linux-x86_64.tgz", "https://example.invalid/x", 1, None)},
+        )
+        with mock.patch.object(upstream, "latest_release", lambda _r, _t="": renamed), \
+             mock.patch.object(upstream, "fetch_text", lambda url: "MIT text"):
+            drift = publish.publish(CFG, self.dir / "packages", self.store, private_key=self.sec,
+                                    passphrase=None, log=lambda *_: None, key_path=self.key_path)
+
+        self.assertEqual((drift.published, drift.errors), ([], []))
+        self.assertEqual(len(drift.warned), 1)
+        self.assertIn("tool", drift.warned[0])
+        self.assertIn("t.tgz", drift.warned[0])
+        # Nothing moved: the old version is still the one APT serves, and the indexes
+        # were not rewritten for a package that was not built.
+        self.assertEqual(self.store.get("index.json"), published)
+        self.assertEqual(self.store.get("dists/stable/InRelease"), before)
 
     def edit_recipe(self, old, new):
         path = self.dir / "packages" / "tool.toml"
@@ -943,6 +994,9 @@ class PublishFlow(unittest.TestCase):
         self.assertEqual(result.published, ["tool"])
         self.assertEqual(len(result.errors), 1)
         self.assertIn("allowlist", result.errors[0])
+        # A licence that may not be published is an error even when the recipe's
+        # assets also stopped matching; the gate is checked first.
+        self.assertEqual(result.warned, [])
 
 
 if __name__ == "__main__":

@@ -20,6 +20,15 @@ class UpstreamError(RuntimeError):
     pass
 
 
+class NoMatchingAsset(UpstreamError):
+    """The release exists, but none of its assets matches the recipe's pattern.
+
+    Kept apart from the other upstream failures because it is not a broken run:
+    the release is real and the last published version still works. It is a recipe
+    that fell behind the upstream naming, and the publish only warns about it.
+    """
+
+
 @dataclass(frozen=True)
 class Asset:
     name: str
@@ -109,8 +118,12 @@ def find_asset(release: Release, pattern: str) -> Asset:
     if pattern in release.assets:
         return release.assets[pattern]
     hits = [a for n, a in release.assets.items() if fnmatch.fnmatchcase(n, pattern)]
-    if len(hits) != 1:
-        names = ", ".join(sorted(a.name for a in hits)) or "none"
+    if not hits:
+        # Naming what the release does ship is the whole diagnosis of a drift.
+        have = ", ".join(sorted(release.assets)[:8]) or "no assets at all"
+        raise NoMatchingAsset(f"release {release.tag} ships nothing matching {pattern!r}; it has: {have}")
+    if len(hits) > 1:
+        names = ", ".join(sorted(a.name for a in hits))
         raise UpstreamError(f"release {release.tag}: {pattern!r} matched {len(hits)} assets ({names})")
     return hits[0]
 

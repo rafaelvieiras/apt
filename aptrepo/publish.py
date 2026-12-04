@@ -9,6 +9,10 @@ Upload order matters for clients that fetch while we publish:
    file that is not there yet
 5. ``index.json`` / keys (the landing site is published separately, see ``site.py``)
 6. cleanup of pruned pool files and old by-hash copies
+
+A recipe whose asset pattern no longer matches the new upstream release is neither
+published nor treated as a failure: it warns (``Result.warned``) and APT keeps
+serving the last version. See ``NoMatchingAsset``.
 """
 
 from __future__ import annotations
@@ -37,6 +41,9 @@ class Plan:
 class Result:
     published: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    # A recipe that fell behind the upstream naming. Not an error: the release is
+    # real and the last published version keeps working, so the run stays green.
+    warned: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     refreshed: list[str] = field(default_factory=list)  # recipe metadata changed, nothing was built
 
@@ -50,6 +57,9 @@ def _expected_version(recipe: Recipe, release: upstream.Release) -> str | None:
 
 def plan_package(recipe: Recipe, state: dict, release: upstream.Release) -> tuple[Plan | None, str]:
     """Decide whether ``recipe`` needs publishing. Returns (plan, human reason)."""
+    # The licence gate comes first: a package that may not be published is an error
+    # whatever upstream did with its asset names, and saying so beats a warning.
+    licenses.check(recipe.license)
     entry = state["packages"].get(recipe.name, {})
     known = entry.get("versions", {})
     up = debbuild.upstream_version(release.tag, recipe.version_prefix)
@@ -61,7 +71,20 @@ def plan_package(recipe: Recipe, state: dict, release: upstream.Release) -> tupl
         return None, f"{expected} already published"
     if not expected and any(v.get("upstream_version") == up for v in known.values()):
         return None, f"upstream {up} already published"
+    # Resolve the assets here, not in the build: then `plan` and `--dry-run` report a
+    # recipe that fell behind the upstream naming, instead of finding out on a real run.
+    resolve_assets(recipe, release)
     return Plan(recipe, release.tag, expected or up, up, f"new upstream {up}"), "needs build"
+
+
+def resolve_assets(recipe: Recipe, release: upstream.Release) -> None:
+    """Check that every architecture's pattern still matches one asset in ``release``.
+
+    Raises ``NoMatchingAsset`` when upstream renamed or dropped one; the caller
+    decides whether that is a warning (publish does) or a hard stop (tests do).
+    """
+    for arch, pattern in sorted(recipe.assets.items()):
+        upstream.find_asset(release, pattern)
 
 
 def _build(plan: Plan, release: upstream.Release, workdir: Path) -> dict[str, tuple[Path, str]]:
@@ -200,6 +223,10 @@ def publish(
                     )
                 changed = True
                 result.published.append(recipe.name)
+            except upstream.NoMatchingAsset as exc:
+                # Catch it before UpstreamError: the run must not go red for this.
+                log(f"~ {recipe.name}: {exc}")
+                result.warned.append(f"{recipe.name}: {exc}")
             except (upstream.UpstreamError, debbuild.BuildError, licenses.LicenseError) as exc:
                 log(f"! {recipe.name}: {exc}")
                 result.errors.append(f"{recipe.name}: {exc}")
