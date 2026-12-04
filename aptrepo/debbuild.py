@@ -39,7 +39,15 @@ def control_text(deb: Path) -> str:
     return _run(["dpkg-deb", "-f", str(deb)]).rstrip("\n")
 
 
-def upstream_version(tag: str) -> str:
+def upstream_version(tag: str, prefix: str = "") -> str:
+    """The Debian upstream version for a release tag.
+
+    ``prefix`` is the literal part of the tag that is not part of the version: a
+    repository that publishes more than one line of releases (server tags ``v*``
+    and client tags ``client-v*``) names the version after the prefix.
+    """
+    if prefix and tag.startswith(prefix):
+        tag = tag[len(prefix):]
     version = tag[1:] if tag[:1] in "vV" else tag
     if not VERSION_RE.match(version):
         version = version.replace("-", ".")  # e.g. "1.3.1-0-ppa2"

@@ -29,6 +29,8 @@ class Recipe:
     files: tuple[dict, ...] = ()  # kind "files": which upstream file goes where
     extra_assets: tuple[str, ...] = ()  # kind "files": more arch-independent assets (man pages...)
     note: str = ""  # one-line compatibility note shown on the landing page
+    tag: str = ""  # glob over release tags; empty means GitHub's "latest release"
+    version_prefix: str = ""  # literal tag prefix that is not part of the version
 
 
 def _need(data: dict, key: str, where: str):
@@ -43,6 +45,9 @@ def parse_recipe(data: dict, where: str = "recipe") -> Recipe:
     if source.get("type", "github-release") != "github-release":
         raise RecipeError(f"{where}: only source.type = 'github-release' is supported")
     repo = str(_need(source, "repo", f"{where} [source]"))
+    # A repository can publish more than one line of releases; this follows one.
+    tag = str(source.get("tag", ""))
+    version_prefix = str(source.get("version_prefix", ""))
     build = data.get("build", {})
     kind = str(_need(build, "kind", f"{where} [build]"))
     if kind not in KINDS:
@@ -81,6 +86,8 @@ def parse_recipe(data: dict, where: str = "recipe") -> Recipe:
         homepage=str(data.get("homepage", f"https://github.com/{repo}")),
         note=str(data.get("note", "")).strip(),
         repo=repo,
+        tag=tag,
+        version_prefix=version_prefix,
         kind=kind,
         revision=int(build.get("revision", 1)),
         assets=assets,

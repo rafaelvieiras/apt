@@ -44,7 +44,7 @@ class Result:
 def _expected_version(recipe: Recipe, release: upstream.Release) -> str | None:
     """Debian version for tarball recipes; ``None`` for upstream .debs (read after download)."""
     if recipe.kind in ("tarball", "files"):
-        return f"{debbuild.upstream_version(release.tag)}-{recipe.revision}"
+        return f"{debbuild.upstream_version(release.tag, recipe.version_prefix)}-{recipe.revision}"
     return None
 
 
@@ -52,7 +52,7 @@ def plan_package(recipe: Recipe, state: dict, release: upstream.Release) -> tupl
     """Decide whether ``recipe`` needs publishing. Returns (plan, human reason)."""
     entry = state["packages"].get(recipe.name, {})
     known = entry.get("versions", {})
-    up = debbuild.upstream_version(release.tag)
+    up = debbuild.upstream_version(release.tag, recipe.version_prefix)
     newest = repo.newest_upstream(entry)
     if newest and debversion.compare(up, newest) < 0:
         return None, f"upstream {up} is older than published {newest}; never going backwards"
@@ -157,7 +157,7 @@ def publish(
         work = Path(tmp)
         for recipe in recipes:
             try:
-                release = upstream.latest_release(recipe.repo)
+                release = upstream.latest_release(recipe.repo, recipe.tag)
                 plan, reason = plan_package(recipe, state, release)
                 if plan is None:
                     log(f"= {recipe.name}: {reason}")
