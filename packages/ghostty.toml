@@ -14,12 +14,14 @@ repo = "mkasberg/ghostty-ubuntu"
 kind = "deb"
 revision = 1
 
-# The 24.04 build also runs on Ubuntu 26.04 and Debian 13 (tested). Upstream only
-# declares "libc6", but the binary needs glibc 2.38, so Debian 12 and Ubuntu 22.04
-# installed it fine and then failed at start-up. The Depends line below fixes that.
+# Upstream used to ship one build per Ubuntu release and now ships one per
+# distribution: 26.04, 26.10, forky (Debian 14) and trixie (Debian 13). trixie is
+# the oldest and declares libc6 (>= 2.38), the same floor the 24.04 build had, so
+# it is the one that runs on Debian 13 and on Ubuntu 24.04 or newer. The 26.04
+# build asks for libc6 2.43 and would leave half the users out.
 [assets]
-amd64 = "ghostty_*_amd64_24.04.deb"
-arm64 = "ghostty_*_arm64_24.04.deb"
+amd64 = "ghostty_*_amd64_trixie.deb"
+arm64 = "ghostty_*_arm64_trixie.deb"
 
 [package]
-depends = "libadwaita-1-0, libc6 (>= 2.38), libfontconfig1, libfreetype6, libglib2.0-0t64 | libglib2.0-0, libgtk-4-1, libharfbuzz0b, libonig5, libx11-6"
+depends = "libadwaita-1-0, libc6 (>= 2.38), libegl1, libfontconfig1, libfreetype6, libglib2.0-0t64 | libglib2.0-0, libgtk-4-1, libharfbuzz0b, libonig5, libwayland-client0, libx11-6"
