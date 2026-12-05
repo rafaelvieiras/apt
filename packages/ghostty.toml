@@ -2,7 +2,7 @@ name = "ghostty"
 # Ghostty's own licence. The .deb comes from a community build, see below.
 license = "MIT"
 homepage = "https://ghostty.org"
-note = "Needs glibc 2.38 or newer: Ubuntu 24.04+ and Debian 13+, not Debian 12 or Ubuntu 22.04."
+note = "Needs glibc 2.38 and GTK 4.16 or newer: Debian 13+ and Ubuntu 26.04+, not Ubuntu 24.04 (GTK 4.14)."
 
 # Ghostty publishes no Linux binaries. mkasberg/ghostty-ubuntu is the community
 # project that builds .debs from the official source; it is what the PPA uses.
@@ -17,11 +17,19 @@ revision = 1
 # Upstream used to ship one build per Ubuntu release and now ships one per
 # distribution: 26.04, 26.10, forky (Debian 14) and trixie (Debian 13). trixie is
 # the oldest and declares libc6 (>= 2.38), the same floor the 24.04 build had, so
-# it is the one that runs on Debian 13 and on Ubuntu 24.04 or newer. The 26.04
-# build asks for libc6 2.43 and would leave half the users out.
+# it is the one that runs on Debian 13 or newer. The 26.04 build asks for libc6
+# 2.43 and would leave half the users out.
+#
+# There is no 24.04 build from 1.4.0 on: that release calls GTK 4.16 (gtk_layer_*,
+# gtk_css_section_get_bytes) and Ubuntu 24.04 ships GTK 4.14, so the binary dies
+# at start-up with "symbol lookup error". The GTK floor below is what keeps apt
+# from offering 1.4.x to a 24.04 machine; do not flatten it again.
 [assets]
 amd64 = "ghostty_*_amd64_trixie.deb"
 arm64 = "ghostty_*_arm64_trixie.deb"
 
 [package]
-depends = "libadwaita-1-0, libc6 (>= 2.38), libegl1, libfontconfig1, libfreetype6, libglib2.0-0t64 | libglib2.0-0, libgtk-4-1, libharfbuzz0b, libonig5, libwayland-client0, libx11-6"
+# Version floors are copied from the upstream .deb's own Depends. Overriding this
+# field replaces the whole line, so a bare package name here throws away the floor
+# upstream computed with dpkg-shlibdeps -- which is how 1.4.0 reached a 24.04 box.
+depends = "libadwaita-1-0 (>= 1.5~beta), libc6 (>= 2.38), libegl1, libfontconfig1 (>= 2.12.6), libfreetype6 (>= 2.9.1), libglib2.0-0t64 (>= 2.76.0) | libglib2.0-0, libgtk-4-1 (>= 4.15.4), libharfbuzz0b (>= 0.9.42), libonig5 (>= 6.9.5), libwayland-client0 (>= 1.20.0), libx11-6, init-system-helpers (>= 1.52)"

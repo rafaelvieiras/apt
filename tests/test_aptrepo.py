@@ -807,6 +807,23 @@ class RecipeNote(unittest.TestCase):
             self.assertLess(len(r.note), 120, r.name)
 
 
+class ShippedDependsFloors(unittest.TestCase):
+    """A deb recipe replaces the whole Depends line, floors included.
+
+    Upstream .debs carry the floors dpkg-shlibdeps computed (ghostty's trixie build
+    asks for libgtk-4-1 >= 4.15.4). Writing a bare package name here throws that
+    away, and apt then installs a binary the machine cannot run. That is how ghostty
+    1.4.0 reached Ubuntu 24.04 (GTK 4.14) and died with "symbol lookup error".
+    """
+
+    def test_libgtk4_always_keeps_a_version_floor(self):
+        for r in recipe.load_recipes(ROOT / "packages"):
+            for dep in r.package.get("depends", "").split(","):
+                dep = dep.strip()
+                if dep.startswith("libgtk-4-1"):
+                    self.assertIn("(>=", dep, f"{r.name}: libgtk-4-1 without a version floor")
+
+
 class PublishFlow(unittest.TestCase):
     """Full publish against a fake upstream and a directory bucket."""
 
