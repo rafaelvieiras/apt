@@ -106,6 +106,22 @@ def cmd_publish(args: argparse.Namespace) -> int:
     return 1 if result.errors else 0
 
 
+def cmd_yank(args: argparse.Namespace) -> int:
+    """Remove one published version from the index and the pool."""
+    cfg = _config(args.config)
+    publisher.yank(
+        cfg,
+        storage.open_storage(args.storage),
+        args.name,
+        args.version,
+        private_key=os.environ.get("APT_GPG_PRIVATE_KEY"),
+        passphrase=os.environ.get("APT_GPG_PASSPHRASE"),
+        key_path=Path(args.key) if args.key else None,
+    )
+    print("yanked. run 'publish' to republish it with the current recipe")
+    return 0
+
+
 def _export(args: argparse.Namespace, store: storage.Storage, cfg: repo.RepoConfig) -> Path:
     out = Path(args.out)
     data = sitebuild.export_from_storage(
@@ -157,6 +173,14 @@ def main(argv: list[str] | None = None) -> int:
     common(p_plan)
     p_plan.add_argument("--exit-code", action="store_true", help="exit 2 when work is pending")
     p_plan.set_defaults(func=cmd_plan)
+
+    p_yank = sub.add_parser("yank", help="remove one published version from the index and the pool")
+    p_yank.add_argument("name")
+    p_yank.add_argument("version", help="the exact Debian version, e.g. 1.4.0-0~ppa2")
+    p_yank.add_argument("--storage", default="r2", help="'r2' or 'dir:PATH'")
+    p_yank.add_argument("--config", default=str(ROOT / "repo.toml"))
+    p_yank.add_argument("--key", help="path to the public key (default: the one in repo.toml)")
+    p_yank.set_defaults(func=cmd_yank)
 
     p_pub = sub.add_parser("publish", help="build, sign and upload")
     common(p_pub, with_config=True)

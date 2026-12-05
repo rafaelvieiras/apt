@@ -250,42 +250,104 @@ def publish(
         if not private_key:
             raise sign.SignError("no signing key: set APT_GPG_PRIVATE_KEY")
 
-        doomed = repo.prune(state, cfg.retain)
-        state["generated"] = datetime.fromtimestamp(now or _now(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        rendered = repo.render_dists(state, cfg, now=now)
-
-        public = (key_path or Path(cfg.key_file)).read_bytes()
-        with sign.Signer(private_key, passphrase) as signer:
-            if sign.public_fingerprint(public) != signer.fingerprint:
-                raise sign.SignError("signing key does not match the published public key")
-            in_release = signer.clearsign(rendered.release)
-            release_gpg = signer.detach_sign(rendered.release)
-        base = f"dists/{cfg.suite}"
-
-        for key, path in uploads:
-            storage.put_file(key, path)
-        for key, data in rendered.byhash.items():
-            storage.put(key, data)
-        for key, data in rendered.files.items():
-            storage.put(key, data)
-        storage.put(f"{base}/InRelease", in_release)
-        storage.put(f"{base}/Release.gpg", release_gpg)
-
-        storage.put("key.asc", public)
-        storage.put("key.gpg", sign.dearmor(public))
-        old_current = state["byhash"]["current"]
-        old_previous = state["byhash"]["previous"]
-        state["byhash"] = {"current": sorted(rendered.byhash), "previous": old_current}
-        storage.put("index.json", (json.dumps(state, indent=1, sort_keys=True) + "\n").encode())
-
-        # Content-addressed: a key can be in several generations. Keep this one and
-        # the one before it (clients mid-update may still ask for it), drop the rest.
-        keep = set(state["byhash"]["current"]) | set(old_current)
-        for key in sorted(set(old_previous) - keep):
-            storage.delete(key)
-        for key in doomed:
-            storage.delete(key)
+        _write_index(
+            cfg, storage, state, private_key=private_key, passphrase=passphrase,
+            uploads=uploads, doomed=repo.prune(state, cfg.retain), now=now, key_path=key_path,
+        )
     return result
+
+
+def _write_index(
+    cfg: repo.RepoConfig,
+    storage: Storage,
+    state: dict,
+    *,
+    private_key: str | None,
+    passphrase: str | None,
+    uploads: list[tuple[str, Path]],
+    doomed: list[str],
+    now: float | None = None,
+    key_path: Path | None = None,
+) -> None:
+    """Render, sign and upload the index, then drop what it no longer references."""
+    state["generated"] = datetime.fromtimestamp(now or _now(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rendered = repo.render_dists(state, cfg, now=now)
+
+    public = (key_path or Path(cfg.key_file)).read_bytes()
+    with sign.Signer(private_key, passphrase) as signer:
+        if sign.public_fingerprint(public) != signer.fingerprint:
+            raise sign.SignError("signing key does not match the published public key")
+        in_release = signer.clearsign(rendered.release)
+        release_gpg = signer.detach_sign(rendered.release)
+    base = f"dists/{cfg.suite}"
+
+    for key, path in uploads:
+        storage.put_file(key, path)
+    for key, data in rendered.byhash.items():
+        storage.put(key, data)
+    for key, data in rendered.files.items():
+        storage.put(key, data)
+    storage.put(f"{base}/InRelease", in_release)
+    storage.put(f"{base}/Release.gpg", release_gpg)
+
+    storage.put("key.asc", public)
+    storage.put("key.gpg", sign.dearmor(public))
+    old_current = state["byhash"]["current"]
+    old_previous = state["byhash"]["previous"]
+    state["byhash"] = {"current": sorted(rendered.byhash), "previous": old_current}
+    storage.put("index.json", (json.dumps(state, indent=1, sort_keys=True) + "\n").encode())
+
+    # Content-addressed: a key can be in several generations. Keep this one and
+    # the one before it (clients mid-update may still ask for it), drop the rest.
+    keep = set(state["byhash"]["current"]) | set(old_current)
+    for key in sorted(set(old_previous) - keep):
+        storage.delete(key)
+    for key in doomed:
+        storage.delete(key)
+
+
+def yank(
+    cfg: repo.RepoConfig,
+    storage: Storage,
+    name: str,
+    version: str,
+    *,
+    private_key: str | None,
+    passphrase: str | None,
+    log=print,
+    now: float | None = None,
+    key_path: Path | None = None,
+) -> list[str]:
+    """Remove one published version from the index and from the pool.
+
+    ``publish`` never rebuilds a version it already knows ("upstream X already
+    published"), so a version whose metadata turns out to be wrong — ghostty 1.4.0
+    reached Ubuntu 24.04 because its Depends lost the GTK floor — would be served
+    forever. Removing it here makes the next publish adopt it again, with whatever
+    the recipe says now.
+
+    Returns the pool keys that were deleted.
+    """
+    state = repo.load_state(storage.get("index.json"))
+    entry = state["packages"].get(name)
+    if not entry:
+        raise LookupError(f"{name} is not published")
+    info = entry.get("versions", {}).get(version)
+    if not info:
+        raise LookupError(f"{name} {version} is not published")
+    if not private_key:
+        raise sign.SignError("no signing key: set APT_GPG_PRIVATE_KEY")
+
+    doomed = [arch["filename"] for arch in info["arch"].values()]
+    del entry["versions"][version]
+    if not entry["versions"]:
+        del state["packages"][name]
+    _write_index(
+        cfg, storage, state, private_key=private_key, passphrase=passphrase,
+        uploads=[], doomed=doomed, now=now, key_path=key_path,
+    )
+    log(f"- {name} {version} yanked ({len(doomed)} file(s) removed from the pool)")
+    return doomed
 
 
 def _now() -> float:

@@ -21,6 +21,10 @@ on:
         description: "Rebuild and upload the landing site even if no package changed"
         type: boolean
         default: false
+      yank:
+        description: "Remove one published version before publishing: name=version (e.g. ghostty=1.4.0-0~ppa2)"
+        required: false
+        default: ""
   push:
     branches: [main]
     paths: ["packages/**", "repo.toml", "keys/**", "aptrepo/**", "site/**"]
@@ -48,6 +52,22 @@ jobs:
         run: |
           python -m aptrepo check
           python -m unittest discover -s tests -t .
+      # A published version is never rebuilt, so a broken one has to be removed first.
+      # The step below drops it from the index and the pool; the Publish step right after
+      # adopts it again with whatever the recipe says now.
+      - name: Yank a published version
+        if: ${{ github.event.inputs.yank != '' }}
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          YANK: ${{ github.event.inputs.yank }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m aptrepo yank "${YANK%%=*}" "${YANK#*=}" --storage r2
+
       - name: Publish
         id: publish
         env:

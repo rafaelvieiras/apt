@@ -824,6 +824,56 @@ class ShippedDependsFloors(unittest.TestCase):
                     self.assertIn("(>=", dep, f"{r.name}: libgtk-4-1 without a version floor")
 
 
+class Yank(unittest.TestCase):
+    """A published version is never rebuilt, so removing it is the only way back."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.sec, self.pub = make_key(self.root / "gnupg")
+        self.key_path = self.root / "pub.asc"
+        self.key_path.write_bytes(self.pub)
+        (self.root / "key.asc").write_bytes(self.pub)
+        self.store = storage.DirStorage(self.root / "bucket")
+        self.cfg = repo.RepoConfig(
+            origin="t", label="t", suite="stable", component="main", architectures=["amd64"],
+            base_url="https://example.invalid", description="t", key_file="key.asc", key_name="t",
+        )
+
+    def _publish_version(self, version: str) -> str:
+        control = f"Package: tool\nVersion: {version}\nDescription: Tool\n"
+        name = f"pool/main/t/tool/tool_{version}_amd64.deb"
+        state = repo.load_state(self.store.get("index.json"))
+        repo.add_version(state, name="tool", homepage="h", license="MIT", version=version,
+                         upstream_version=version, source="s", released="r",
+                         arches={"amd64": {"control": control, "filename": name, "size": 1,
+                                           "md5": "a", "sha1": "b", "sha256": "c"}})
+        self.store.put(name, b"deb")
+        publish._write_index(self.cfg, self.store, state, private_key=self.sec, passphrase="",
+                               uploads=[], doomed=[], key_path=self.key_path)
+        return name
+
+    def test_yank_drops_the_version_and_its_pool_file(self):
+        old = self._publish_version("1.0")
+        new = self._publish_version("2.0")
+
+        publish.yank(self.cfg, self.store, "tool", "2.0", private_key=self.sec, passphrase="",
+                       log=lambda *_: None, key_path=self.key_path)
+
+        packages = self.store.get("dists/stable/main/binary-amd64/Packages").decode()
+        self.assertIn("Version: 1.0", packages)
+        self.assertNotIn("Version: 2.0", packages)
+        self.assertIsNone(self.store.get(new))
+        self.assertIsNotNone(self.store.get(old))
+
+    def test_yank_refuses_a_version_that_is_not_published(self):
+        self._publish_version("1.0")
+        with self.assertRaises(LookupError):
+            publish.yank(self.cfg, self.store, "tool", "9.9", private_key=self.sec, passphrase="",
+                           log=lambda *_: None, key_path=self.key_path)
+
+
 class PublishFlow(unittest.TestCase):
     """Full publish against a fake upstream and a directory bucket."""
 
