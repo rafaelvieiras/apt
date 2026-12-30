@@ -180,7 +180,7 @@ def publish(
         work = Path(tmp)
         for recipe in recipes:
             try:
-                release = upstream.latest_release(recipe.repo, recipe.tag)
+                release = upstream.release_for(recipe)
                 plan, reason = plan_package(recipe, state, release)
                 if plan is None:
                     log(f"= {recipe.name}: {reason}")
@@ -216,7 +216,7 @@ def publish(
                         license=recipe.license,
                         version=version,
                         upstream_version=plan.upstream_version,
-                        source=f"https://github.com/{recipe.repo}/releases/tag/{release.tag}",
+                        source=recipe.source_url(release.tag),
                         released=release.published,
                         arches=arches,
                         note=recipe.note if pkg_name == recipe.name else "",

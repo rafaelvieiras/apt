@@ -1,4 +1,4 @@
-"""Resolve and download upstream GitHub releases."""
+"""Resolve and download upstream releases (GitHub releases or a version manifest)."""
 
 from __future__ import annotations
 
@@ -8,9 +8,12 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import debversion
 
 API = os.environ.get("APTREPO_GITHUB_API", "https://api.github.com").rstrip("/")
 UA = "rafaelvieiras-apt/0.1 (+https://github.com/rafaelvieiras/apt)"
@@ -35,6 +38,7 @@ class Asset:
     url: str
     size: int
     sha256: str | None  # from GitHub's asset digest, when present
+    sha512: str | None = None  # from another manifest, when present
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,56 @@ def latest_release(repo: str, tag: str = "") -> Release:
     return _release_from(data)
 
 
+def release_for(recipe) -> Release:
+    """Resolve the newest release for a recipe, whatever its source type is."""
+    if recipe.source_type == "proton":
+        return proton_release(recipe.manifest_url, recipe.channel)
+    if recipe.source_type == "github-release":
+        return latest_release(recipe.repo, recipe.tag)
+    raise UpstreamError(f"{recipe.name}: unsupported source type {recipe.source_type!r}")
+
+
+def proton_release(url: str, channel: str = "Stable") -> Release:
+    """Newest release in ``channel`` from Proton's desktop ``version.json`` manifest.
+
+    The manifest is what the app itself polls for updates: ``Releases`` holds one
+    object per version with a ``CategoryName`` (Stable, EarlyAccess, Alpha), a
+    ``Version``, a ``ReleaseDate`` and a ``File`` list with the artifact URL and
+    its SHA-512 checksum. Assets are keyed by the file name in the URL.
+    """
+    with _open(url, "application/json") as resp:
+        data = json.load(resp)
+    releases = [
+        r for r in data.get("Releases", [])
+        if isinstance(r, dict) and r.get("CategoryName") == channel and r.get("Version")
+    ]
+    if not releases:
+        seen = sorted({str(r.get("CategoryName")) for r in data.get("Releases", []) if isinstance(r, dict)})
+        raise UpstreamError(f"{url}: no {channel!r} release in version manifest (saw {seen})")
+    chosen = max(releases, key=lambda r: debversion.sort_key(str(r["Version"])))
+    assets: dict[str, Asset] = {}
+    for item in chosen.get("File", []):
+        file_url = str(item.get("Url") or "")
+        if not file_url:
+            continue
+        name = urllib.parse.urlparse(file_url).path.rsplit("/", 1)[-1]
+        if not name:
+            name = str(item.get("Identifier") or "")
+        if not name:
+            raise UpstreamError(f"{url}: release {chosen['Version']} has a file without a URL or identifier")
+        assets[name] = Asset(
+            name=name,
+            url=file_url,
+            size=0,
+            sha256=None,
+            sha512=str(item.get("Sha512CheckSum") or "") or None,
+        )
+    published = str(chosen.get("ReleaseDate") or "")
+    if published and "T" not in published:
+        published += "T00:00:00Z"
+    return Release(tag=str(chosen["Version"]), published=published, assets=assets)
+
+
 def find_asset(release: Release, pattern: str) -> Asset:
     """The one asset whose name matches ``pattern`` (a name or an fnmatch glob)."""
     if pattern in release.assets:
@@ -128,24 +182,33 @@ def find_asset(release: Release, pattern: str) -> Asset:
     return hits[0]
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
+def _hash_file(path: Path, algorithm: str) -> str:
+    h = hashlib.new(algorithm)
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
 
 
+def sha256_file(path: Path) -> str:
+    return _hash_file(path, "sha256")
+
+
 def download(asset: Asset, dest: Path) -> str:
-    """Download ``asset`` to ``dest`` and verify it. Returns the SHA-256."""
+    """Download ``asset`` to ``dest`` and verify any checksum it carries. Returns the SHA-256."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     with _open(asset.url) as resp, dest.open("wb") as out:
         while chunk := resp.read(1 << 20):
             out.write(chunk)
     got = sha256_file(dest)
-    if asset.sha256 and got != asset.sha256:
+    if asset.sha256 and got != asset.sha256.lower():
         dest.unlink(missing_ok=True)
         raise UpstreamError(f"{asset.name}: sha256 mismatch (expected {asset.sha256}, got {got})")
+    if asset.sha512:
+        got512 = _hash_file(dest, "sha512")
+        if got512 != asset.sha512.lower():
+            dest.unlink(missing_ok=True)
+            raise UpstreamError(f"{asset.name}: sha512 mismatch (expected {asset.sha512}, got {got512})")
     return got
 
 

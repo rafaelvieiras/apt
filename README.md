@@ -52,6 +52,7 @@ The home page is <https://apt.rafaelvieiras.com> and the full package list is
 | `ghostty` | [ghostty-org/ghostty](https://ghostty.org) | community `.deb` from [mkasberg/ghostty-ubuntu](https://github.com/mkasberg/ghostty-ubuntu), because Ghostty publishes no Linux binaries. Needs glibc >= 2.38: Ubuntu 24.04+ and Debian 13+ |
 | `playheadtv-client` | [rafaelvieiras/playheadtv](https://github.com/rafaelvieiras/playheadtv) | upstream `.deb` from its `client-v*` releases, republished without changes. Needs Debian 13+ or Ubuntu 24.04+ |
 | `wren` | [rafaelvieiras/wren](https://github.com/rafaelvieiras/wren) | upstream `.deb` from its release workflow, republished with a corrected `Depends`. Needs glibc >= 2.39: Debian 13+ and Ubuntu 24.04+ |
+| `proton-mail` | [Proton Mail desktop](https://proton.me/mail/desktop) | official `.deb` from [Proton's Linux version manifest](https://proton.me/download/mail/linux/version.json), republished with `Depends` alternatives reordered so `apt` prefers the already-installed trash tool. AMD64 only |
 
 Some packages need a newer system than others. If `apt` cannot satisfy a package, it refuses to install
 that package and leaves the rest alone. Examples: `yt-dlp` on Ubuntu 22.04, and `ghostty` on Debian 12 and Ubuntu 22.04.

@@ -19,10 +19,13 @@ class Recipe:
     name: str
     license: str
     homepage: str
-    repo: str  # GitHub "owner/name"
     kind: str  # "deb" (reuse upstream .deb) or "tarball" (we build the .deb)
     revision: int  # bump to rebuild the same upstream version
     assets: dict[str, str]  # arch -> upstream asset file name
+    source_type: str = "github-release"  # "github-release" or "proton"
+    repo: str = ""  # GitHub "owner/name" for github-release recipes
+    manifest_url: str = ""  # version manifest URL for proton recipes
+    channel: str = ""  # release channel inside the manifest (Proton: Stable, EarlyAccess, Alpha)
     license_path: str = ""  # path of the licence file inside the upstream repo
     package: dict = field(default_factory=dict)  # control fields (tarball kind)
     companions: tuple[dict, ...] = ()  # empty transitional packages that depend on this one
@@ -31,6 +34,12 @@ class Recipe:
     note: str = ""  # one-line compatibility note shown on the landing page
     tag: str = ""  # glob over release tags; empty means GitHub's "latest release"
     version_prefix: str = ""  # literal tag prefix that is not part of the version
+
+    def source_url(self, tag: str) -> str:
+        """Where the published version came from, stored as ``source`` in index.json."""
+        if self.repo:
+            return f"https://github.com/{self.repo}/releases/tag/{tag}"
+        return self.manifest_url
 
 
 def _need(data: dict, key: str, where: str):
@@ -42,9 +51,19 @@ def _need(data: dict, key: str, where: str):
 def parse_recipe(data: dict, where: str = "recipe") -> Recipe:
     name = str(_need(data, "name", where))
     source = data.get("source", {})
-    if source.get("type", "github-release") != "github-release":
-        raise RecipeError(f"{where}: only source.type = 'github-release' is supported")
-    repo = str(_need(source, "repo", f"{where} [source]"))
+    source_type = str(source.get("type", "github-release"))
+    repo = ""
+    manifest_url = ""
+    channel = ""
+    if source_type == "github-release":
+        repo = str(_need(source, "repo", f"{where} [source]"))
+    elif source_type == "proton":
+        manifest_url = str(_need(source, "url", f"{where} [source]"))
+        channel = str(source.get("channel", "Stable"))
+    else:
+        raise RecipeError(
+            f"{where}: source.type must be 'github-release' or 'proton', got {source_type!r}"
+        )
     # A repository can publish more than one line of releases; this follows one.
     tag = str(source.get("tag", ""))
     version_prefix = str(source.get("version_prefix", ""))
@@ -52,6 +71,8 @@ def parse_recipe(data: dict, where: str = "recipe") -> Recipe:
     kind = str(_need(build, "kind", f"{where} [build]"))
     if kind not in KINDS:
         raise RecipeError(f"{where}: build.kind must be one of {KINDS}, got {kind!r}")
+    if source_type == "proton" and kind != "deb":
+        raise RecipeError(f"{where}: source.type = 'proton' only supports build.kind = 'deb'")
     assets = dict(_need(data, "assets", where))
     for arch in assets:
         if arch not in ARCHES:
@@ -83,9 +104,12 @@ def parse_recipe(data: dict, where: str = "recipe") -> Recipe:
         extra_assets=tuple(build.get("extra_assets", ())),
         name=name,
         license=str(_need(data, "license", where)),
-        homepage=str(data.get("homepage", f"https://github.com/{repo}")),
+        homepage=str(data.get("homepage") or (f"https://github.com/{repo}" if repo else "")),
         note=str(data.get("note", "")).strip(),
+        source_type=source_type,
         repo=repo,
+        manifest_url=manifest_url,
+        channel=channel,
         tag=tag,
         version_prefix=version_prefix,
         kind=kind,
