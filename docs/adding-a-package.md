@@ -53,6 +53,22 @@ version_prefix = "client-v" # stripped before the version is read: 0.9.3
 
 Without `tag`, the recipe follows GitHub's "latest release" as before.
 
+### Upstream publishes its own version manifest
+
+Some vendors ship no GitHub release, only a JSON manifest that the app itself polls.
+Proton's desktop manifest is supported directly:
+
+```toml
+[source]
+type = "proton"
+url = "https://proton.me/download/mail/linux/version.json"
+channel = "Stable"          # optional (default); also EarlyAccess or Alpha
+```
+
+The resolver keeps the newest `Version` in `channel`, exposes each `File` entry as an
+asset named after the file in its `Url`, and verifies the manifest `Sha512CheckSum`
+after download. Only `kind = "deb"` is supported with this source.
+
 `homepage`, `license` and `note` are not part of the `.deb`. If you change only one of them, the next
 publish run notices, rewrites `index.json` and rebuilds the site. It builds no package and re-signs nothing
 that changed, and you do not need `force_index`.

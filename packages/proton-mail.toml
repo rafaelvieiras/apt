@@ -1,0 +1,28 @@
+name = "proton-mail"
+# Proton Mail desktop's own licence. The official Linux .deb's copyright file only
+# carries Electron's MIT notice; the app source (WebClients/applications/inbox-desktop)
+# is GPL-3.0.
+license = "GPL-3.0-only"
+homepage = "https://proton.me/mail/desktop"
+note = "Official Proton Mail and Calendar desktop app. AMD64 only."
+
+[source]
+type = "proton"
+# This is the manifest the app itself polls for updates; Stable is the channel to
+# follow. Proton still names every Linux desktop artifact "beta".
+url = "https://proton.me/download/mail/linux/version.json"
+channel = "Stable"
+
+[build]
+kind = "deb"
+revision = 1
+
+[assets]
+amd64 = "ProtonMail-desktop-beta.deb"
+
+[package]
+# Upstream declares the trash-tool alternative with kde-cli-tools first, so a fresh
+# `apt install proton-mail` pulls the KDE CLI stack (477 packages on Ubuntu 24.04).
+# Reorder the same alternatives to prefer libglib2.0-bin/gvfs, which a desktop
+# already has; the dependency set is otherwise unchanged.
+depends = "libgtk-3-0, libnotify4, libnss3, libxtst6, xdg-utils, libatspi2.0-0, libdrm2, libgbm1, libxcb-dri3-0, libsecret-1-0, libglib2.0-bin | gvfs | trash-cli | kde-cli-tools | kde-runtime"

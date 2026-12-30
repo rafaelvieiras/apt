@@ -1066,5 +1066,129 @@ class PublishFlow(unittest.TestCase):
         self.assertEqual(result.warned, [])
 
 
+class ProtonSource(unittest.TestCase):
+    """Upstream publishes its own version.json manifest instead of GitHub releases."""
+
+    MANIFEST = {
+        "Releases": [
+            {
+                "CategoryName": "EarlyAccess",
+                "Version": "9.0.0",
+                "ReleaseDate": "2027-01-01",
+                "File": [{"Identifier": ".deb (Ubuntu/Debian)",
+                          "Url": "https://proton.me/download/mail/linux/9.0.0/ProtonMail-desktop-beta.deb",
+                          "Sha512CheckSum": "aa" * 64}],
+            },
+            {
+                "CategoryName": "Stable",
+                "Version": "1.16.1",
+                "ReleaseDate": "2026-11-02",
+                "File": [{"Identifier": ".deb (Ubuntu/Debian)",
+                          "Url": "https://proton.me/download/mail/linux/1.16.1/ProtonMail-desktop-beta.deb",
+                          "Sha512CheckSum": "bb" * 64}],
+            },
+            {
+                "CategoryName": "Stable",
+                "Version": "1.17.0",
+                "ReleaseDate": "2026-12-14",
+                "File": [
+                    {"Identifier": ".deb (Ubuntu/Debian)",
+                     "Url": "https://proton.me/download/mail/linux/1.17.0/ProtonMail-desktop-beta.deb",
+                     "Sha512CheckSum": "cc" * 64},
+                    {"Identifier": ".rpm (Fedora/RHEL)",
+                     "Url": "https://proton.me/download/mail/linux/1.17.0/ProtonMail-desktop-beta.rpm",
+                     "Sha512CheckSum": "dd" * 64},
+                ],
+            },
+        ]
+    }
+
+    def recipe(self, **source):
+        return recipe.parse_recipe({
+            "name": "proton-mail", "license": "GPL-3.0-only",
+            "homepage": "https://proton.me/mail/desktop",
+            "source": {
+                "type": "proton", "url": "https://proton.me/download/mail/linux/version.json", **source,
+            },
+            "build": {"kind": "deb"},
+            "assets": {"amd64": "ProtonMail-desktop-beta.deb"},
+        })
+
+    def manifest(self, data=None):
+        payload = json.dumps(self.MANIFEST if data is None else data).encode()
+        return mock.patch.object(upstream, "_open", side_effect=lambda url, accept=None: io.BytesIO(payload))
+
+    def test_recipe_parsing_and_defaults(self):
+        r = self.recipe()
+        self.assertEqual(
+            (r.source_type, r.repo, r.manifest_url, r.channel),
+            ("proton", "", "https://proton.me/download/mail/linux/version.json", "Stable"),
+        )
+        self.assertEqual(r.source_url("1.17.0"), r.manifest_url)
+        self.assertEqual(self.recipe(channel="EarlyAccess").channel, "EarlyAccess")
+        for bad in ({"url": ""}, {"type": "magic"}):
+            with self.assertRaises(recipe.RecipeError, msg=bad):
+                self.recipe(**bad)
+        with self.assertRaises(recipe.RecipeError):
+            recipe.parse_recipe({
+                "name": "proton-mail", "license": "GPL-3.0-only",
+                "source": {"type": "proton", "url": "https://proton.me/download/mail/linux/version.json"},
+                "build": {"kind": "tarball"},
+                "assets": {"amd64": "ProtonMail-desktop-beta.deb"},
+                "package": {"section": "utils", "description": "d"},
+            })
+
+    def test_manifest_picks_newest_release_in_the_channel(self):
+        with self.manifest():
+            rel = upstream.proton_release("https://proton.me/download/mail/linux/version.json", "Stable")
+        self.assertEqual(rel.tag, "1.17.0")
+        self.assertEqual(rel.version, "1.17.0")
+        self.assertEqual(rel.published, "2026-12-14T00:00:00Z")
+        self.assertEqual(sorted(rel.assets), ["ProtonMail-desktop-beta.deb", "ProtonMail-desktop-beta.rpm"])
+        deb = rel.assets["ProtonMail-desktop-beta.deb"]
+        self.assertEqual(
+            deb.url, "https://proton.me/download/mail/linux/1.17.0/ProtonMail-desktop-beta.deb"
+        )
+        self.assertEqual(deb.sha512, "cc" * 64)
+        self.assertIsNone(deb.sha256)
+
+    def test_manifest_without_the_channel_is_an_error(self):
+        with self.manifest():
+            with self.assertRaises(upstream.UpstreamError) as ctx:
+                upstream.proton_release("https://proton.me/download/mail/linux/version.json", "LTS")
+        self.assertIn("LTS", str(ctx.exception))
+
+    def test_release_for_dispatches_by_source_type(self):
+        r = self.recipe()
+        sentinel = object()
+        with mock.patch.object(upstream, "proton_release", return_value=sentinel) as proton:
+            self.assertIs(upstream.release_for(r), sentinel)
+            proton.assert_called_once_with(r.manifest_url, "Stable")
+        gh = recipe.parse_recipe({
+            "name": "tool", "license": "MIT", "source": {"repo": "a/b", "tag": "client-v*"},
+            "build": {"kind": "deb"}, "assets": {"amd64": "x.deb"},
+        })
+        with mock.patch.object(upstream, "latest_release", return_value=sentinel) as latest:
+            self.assertIs(upstream.release_for(gh), sentinel)
+            latest.assert_called_once_with("a/b", "client-v*")
+
+    def test_download_checks_sha512(self):
+        payload = b"manifest checksum"
+        good = hashlib.sha512(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            with mock.patch.object(upstream, "_open", return_value=io.BytesIO(payload)):
+                got = upstream.download(
+                    upstream.Asset("x.deb", "https://example.invalid/x.deb", 0, None, good), tmp_path / "ok.deb"
+                )
+            self.assertEqual(got, hashlib.sha256(payload).hexdigest())
+            bad = upstream.Asset("x.deb", "https://example.invalid/x.deb", 0, None, "00" * 64)
+            with mock.patch.object(upstream, "_open", return_value=io.BytesIO(payload)):
+                with self.assertRaises(upstream.UpstreamError) as ctx:
+                    upstream.download(bad, tmp_path / "bad.deb")
+            self.assertIn("sha512 mismatch", str(ctx.exception))
+            self.assertFalse((tmp_path / "bad.deb").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
